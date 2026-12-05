@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>炎の燃焼・温度シミュレーター</title>
+<style>
+  body { background: #111; color: #fff; font-family: sans-serif; text-align: center; padding: 20px; }
+  canvas { background: #000; border-radius: 12px; box-shadow: 0 0 20px rgba(255,255,255,0.12); }
+  .controls { margin-top: 16px; max-width: 440px; margin-inline: auto; display: flex; flex-direction: column; gap: 12px; }
+  select, input[type="range"] { width: 100%; padding: 6px; }
+</style>
+</head>
+<body>
+  <h2>炎の燃焼・温度シミュレーター</h2>
+  <canvas id="flameCanvas" width="320" height="340"></canvas>
+
+  <div class="controls">
+    <select id="modeSelect">
+      <option value="blackbody">黒体放射（温度による熱放射）</option>
+      <option value="complete_gas" selected>ガスの完全燃焼（青色炎）</option>
+      <option value="flame_test">炎色反応（金属元素の発光）</option>
+    </select>
+
+    <select id="elementSelect" style="display:none;">
+      <option value="Na">Na（ナトリウム：黄色）</option>
+      <option value="Cu" selected>Cu（銅：青緑色）</option>
+      <option value="Li">Li（リチウム：赤色）</option>
+      <option value="K">K（カリウム：赤紫色）</option>
+      <option value="Sr">Sr（ストロンチウム：紅色）</option>
+      <option value="Ba">Ba（バリウム：黄緑色）</option>
+    </select>
+
+    <div>
+      <strong id="tempLabel">1600 ℃ (1873 K)</strong> - <span id="hexLabel">#1E88E5</span>
+    </div>
+    <input type="range" id="tempSlider" min="500" max="10000" step="50" value="1600">
+  </div>
+
+<script>
+const canvas = document.getElementById('flameCanvas');
+const ctx = canvas.getContext('2d');
+const modeSelect = document.getElementById('modeSelect');
+const elementSelect = document.getElementById('elementSelect');
+const slider = document.getElementById('tempSlider');
+const tempLabel = document.getElementById('tempLabel');
+const hexLabel = document.getElementById('hexLabel');
+
+const FLAME_ELEMENTS = {
+  Na: { r: 255, g: 212, b: 0 },
+  Cu: { r: 0,   g: 229, b: 168 },
+  Li: { r: 255, g: 30,  b: 56 },
+  K:  { r: 200, g: 75,  b: 255 },
+  Sr: { r: 255, g: 42,  b: 85 },
+  Ba: { r: 156, g: 255, b: 30 }
+};
+
+modeSelect.addEventListener('change', () => {
+  elementSelect.style.display = modeSelect.value === 'flame_test' ? 'block' : 'none';
+});
+
+const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+
+function blackbodyRGB(celsius) {
+  const kelvin = Math.max(1000, Math.min(40000, celsius + 273.15));
+  const temp = kelvin / 100;
+  let r = temp <= 66 ? 255 : 329.698727446 * Math.pow(temp - 60, -0.1332047592);
+  let g = temp <= 66
+    ? 99.4708025861 * Math.log(temp) - 161.1195681661
+    : 288.1221695283 * Math.pow(temp - 60, -0.0755148492);
+  let b = temp >= 66 ? 255 : (temp <= 19 ? 0 : 138.5177312231 * Math.log(temp - 10) - 305.0447927307);
+  return { r: clamp(r), g: clamp(g), b: clamp(b) };
+}
+
+function completeGasRGB(celsius) {
+  const t = Math.max(0, Math.min(1, (celsius - 1200) / 1000));
+  return {
+    r: clamp(20 + 70 * t),
+    g: clamp(95 + 115 * t),
+    b: clamp(220 + 35 * t)
+  };
+}
+
+function getFlameRGB(celsius, mode, element) {
+  if (mode === 'complete_gas') return completeGasRGB(celsius);
+  if (mode === 'flame_test') {
+    const base = FLAME_ELEMENTS[element] || FLAME_ELEMENTS.Na;
+    const intensity = Math.max(0.35, Math.min(1.2, (celsius - 400) / 1200));
+    return {
+      r: clamp(base.r * intensity),
+      g: clamp(base.g * intensity),
+      b: clamp(base.b * intensity)
+    };
+  }
+  return blackbodyRGB(celsius);
+}
+
+function rgbToHex({ r, g, b }) {
+  return "#" + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+let particles = [];
+
+function loop() {
+  const celsius = Number(slider.value);
+  const mode = modeSelect.value;
+  const element = elementSelect.value;
+  const rgb = getFlameRGB(celsius, mode, element);
+
+  tempLabel.textContent = `${celsius} ℃ (${Math.round(celsius + 273.15)} K)`;
+  hexLabel.textContent = rgbToHex(rgb);
+
+  for (let i = 0; i < 4; i++) {
+    particles.push({
+      x: canvas.width / 2 + (Math.random() - 0.5) * 28,
+      y: canvas.height - 42,
+      vx: (Math.random() - 0.5) * 1.4,
+      vy: -Math.random() * 3 - 2,
+      size: Math.random() * 18 + 14,
+      life: 1.0
+    });
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'lighter';
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= 0.02;
+    p.size *= 0.97;
+
+    if (p.life <= 0) {
+      particles.splice(i, 1);
+      continue;
+    }
+
+    const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
+    grad.addColorStop(0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${p.life * 0.65})`);
+    grad.addColorStop(1, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0)`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.globalCompositeOperation = 'source-over';
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
